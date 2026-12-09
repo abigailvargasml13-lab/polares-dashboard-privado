@@ -57,9 +57,18 @@ module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  if (!username || !password || !secret || password.length < 16 || secret.length < 32) {
-    return send(res, 'Configura las variables de acceso de Polares en Vercel.', 503);
+  res.setHeader('Referrer-Policy', 'same-origin');
+  const configErrors = [
+    !username?.trim() && 'POLARES_USER falta o está vacío.',
+    !password?.trim() ? 'POLARES_PASSWORD falta o está vacía.' :
+      password.length < 16 && 'POLARES_PASSWORD necesita al menos 16 caracteres.',
+    !secret?.trim() ? 'POLARES_SESSION_SECRET falta o está vacío.' :
+      secret.length < 32 && 'POLARES_SESSION_SECRET necesita al menos 32 caracteres.'
+  ].filter(Boolean);
+  if (configErrors.length) {
+    res.statusCode = 503;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.end(['Configuración de acceso de Polares', ...configErrors].join('\n'));
   }
 
   if (req.method === 'GET' || req.method === 'HEAD') {
@@ -73,11 +82,19 @@ module.exports = async (req, res) => {
     return send(res, 'Método no permitido.', 405);
   }
 
+  // Browsers set Sec-Fetch-Site against the visible URL, even behind a proxy.
+  const fetchSite = req.headers['sec-fetch-site'];
   const origin = req.headers.origin;
-  if (!origin || origin !== 'https://' + req.headers.host ||
-      !String(req.headers['content-type'] || '').startsWith('application/x-www-form-urlencoded') ||
+  const sameOrigin = fetchSite !== undefined
+    ? fetchSite === 'same-origin'
+    : Boolean(req.headers.host && origin === 'https://' + req.headers.host);
+  if (!sameOrigin) {
+    return send(res, 'Abre la URL de Polares directamente y vuelve a enviar el formulario.', 403);
+  }
+  const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/x-www-form-urlencoded' ||
       Number(req.headers['content-length'] || 0) > 4096) {
-    return send(res, 'Solicitud no válida.', 403);
+    return send(res, 'El formulario de acceso llegó con un formato no válido.', 400);
   }
 
   let fields;
